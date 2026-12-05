@@ -1,4 +1,4 @@
-﻿import Anthropic from "@anthropic-ai/sdk";
+import Anthropic from "@anthropic-ai/sdk";
 
 const openaiKey = process.env.OPENAI_API_KEY || "";
 const openaiBaseUrl = process.env.OPENAI_BASE_URL || "";
@@ -63,6 +63,70 @@ export function getSystemPrompt(locale: AiLocale = "bn"): string {
   return locale === "en" ? SYSTEM_PROMPT_EN : SYSTEM_PROMPT;
 }
 
+/**
+ * Calls an OpenAI-compatible chat completions endpoint (OpenAI, OpenRouter, or OpenModel).
+ */
+async function callOpenAICompatible(
+  messages: unknown[],
+  maxTokens: number = 2500
+): Promise<string> {
+  const activeKey = openaiKey || openRouterKey || openModelKey;
+  let baseUrl = openaiKey
+    ? (openaiBaseUrl || "https://api.openai.com/v1")
+    : openRouterKey
+    ? "https://openrouter.ai/api/v1"
+    : (openModelBaseUrl || "https://api.openmodel.ai/v1");
+
+  if (baseUrl.endsWith("/")) {
+    baseUrl = baseUrl.slice(0, -1);
+  }
+  if (!baseUrl.includes("/v1") && !baseUrl.includes("/chat")) {
+    baseUrl += "/v1";
+  }
+  const url = `${baseUrl}/chat/completions`;
+
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "Authorization": `Bearer ${activeKey}`,
+  };
+  if (openRouterKey && !openaiKey) {
+    headers["HTTP-Referer"] = "https://bd-krishibid.vercel.app";
+    headers["X-Title"] = "BDKrishibid";
+  }
+
+  const model = messages.some((m: any) => Array.isArray(m?.content)) ? VISION_MODEL : CHAT_MODEL;
+  const maxAttempts = openRouterKey && !openaiKey ? 2 : 1;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const response = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model,
+        messages,
+        max_tokens: maxTokens,
+      }),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      if (attempt < maxAttempts && (response.status === 429 || response.status >= 500)) {
+        continue;
+      }
+      throw new Error(`AI API Error (${response.status}): ${errorText}`);
+    }
+
+    const data = await response.json();
+    const content = data.choices?.[0]?.message?.content || "";
+    if (!content && attempt < maxAttempts) {
+      continue;
+    }
+    return content;
+  }
+
+  return "";
+}
+
 export async function getChatCompletion(
   messages: { role: string; content: string }[],
   systemPrompt: string = SYSTEM_PROMPT,
@@ -74,50 +138,10 @@ export async function getChatCompletion(
   }
 
   if (openaiKey || openModelKey || openRouterKey) {
-    const activeKey = openaiKey || openRouterKey || openModelKey;
-    let baseUrl = openaiKey 
-      ? (openaiBaseUrl || "https://api.openai.com/v1") 
-      : openRouterKey 
-      ? "https://openrouter.ai/api/v1" 
-      : (openModelBaseUrl || "https://api.openmodel.ai/v1");
-
-    if (baseUrl.endsWith("/")) {
-      baseUrl = baseUrl.slice(0, -1);
-    }
-    if (!baseUrl.includes("/v1") && !baseUrl.includes("/chat")) {
-      baseUrl += "/v1";
-    }
-    const url = `${baseUrl}/chat/completions`;
-
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${activeKey}`,
-    };
-    if (openRouterKey) {
-      headers["HTTP-Referer"] = "https://bd-krishibid.vercel.app";
-      headers["X-Title"] = "BDKrishibid";
-    }
-
-    const response = await fetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        model: CHAT_MODEL,
-        messages: [
-          { role: "system", content: systemPrompt },
-          ...messages.map((m) => ({ role: m.role, content: m.content })),
-        ],
-        max_tokens: 1000,
-      }),
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`AI Chat Error (${response.status}): ${errorText}`);
-    }
-
-    const data = await response.json();
-    return data.choices?.[0]?.message?.content || "";
+    return callOpenAICompatible([
+      { role: "system", content: systemPrompt },
+      ...messages.map((m) => ({ role: m.role, content: m.content })),
+    ]);
   } else {
     const conversationHistory = messages.map((m: any) => ({
       role: (m.role === "assistant" ? "assistant" : "user") as "user" | "assistant",
@@ -151,60 +175,20 @@ export async function getVisionCompletion(
   const cleanedBase64 = imageBase64.replace(/^data:image\/\w+;base64,/, "");
 
   if (openaiKey || openModelKey || openRouterKey) {
-    const activeKey = openaiKey || openRouterKey || openModelKey;
-    let baseUrl = openaiKey 
-      ? (openaiBaseUrl || "https://api.openai.com/v1") 
-      : openRouterKey 
-      ? "https://openrouter.ai/api/v1" 
-      : (openModelBaseUrl || "https://api.openmodel.ai/v1");
-
-    if (baseUrl.endsWith("/")) {
-      baseUrl = baseUrl.slice(0, -1);
-    }
-    if (!baseUrl.includes("/v1") && !baseUrl.includes("/chat")) {
-      baseUrl += "/v1";
-    }
-    const url = `${baseUrl}/chat/completions`;
-
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${activeKey}`,
-    };
-    if (openRouterKey) {
-      headers["HTTP-Referer"] = "https://bd-krishibid.vercel.app";
-      headers["X-Title"] = "BDKrishibid";
-    }
-
-    const response = await fetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        model: VISION_MODEL,
-        messages: [
+    return callOpenAICompatible([
+      {
+        role: "user",
+        content: [
+          { type: "text", text: prompt },
           {
-            role: "user",
-            content: [
-              { type: "text", text: prompt },
-              {
-                type: "image_url",
-                image_url: {
-                  url: `data:${mediaType || "image/jpeg"};base64,${cleanedBase64}`,
-                },
-              },
-            ],
+            type: "image_url",
+            image_url: {
+              url: `data:${mediaType || "image/jpeg"};base64,${cleanedBase64}`,
+            },
           },
         ],
-        max_tokens: 1000,
-      }),
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`AI Vision Error (${response.status}): ${errorText}`);
-    }
-
-    const data = await response.json();
-    return data.choices?.[0]?.message?.content || "";
+      },
+    ]);
   } else {
     const response = await anthropic!.messages.create({
       model: VISION_MODEL,

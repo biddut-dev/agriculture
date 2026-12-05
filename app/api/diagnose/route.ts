@@ -53,7 +53,7 @@ export async function POST(req: NextRequest) {
       const jsonStart = contentText.indexOf("{");
       const jsonEnd = contentText.lastIndexOf("}") + 1;
       
-      if (jsonStart !== -1 && jsonEnd !== -1) {
+      if (jsonStart !== -1 && jsonEnd > jsonStart) {
         const rawJson = contentText.slice(jsonStart, jsonEnd);
         diagnosisResult = JSON.parse(rawJson);
       } else {
