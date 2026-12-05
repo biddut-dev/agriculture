@@ -308,4 +308,23 @@ CREATE INDEX IF NOT EXISTS idx_agri_prescriptions_consultation_id ON agri_prescr
 CREATE INDEX IF NOT EXISTS idx_agri_officer_profiles_user_id ON agri_officer_profiles(user_id);
 CREATE INDEX IF NOT EXISTS idx_agri_price_history_crop ON agri_price_history(crop_name, district, recorded_at);
 
+-- =========================================================================
+-- 8. ROLE GRANTS FOR ANON / PUBLISHABLE API KEY ACCESS
+-- =========================================================================
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+  agri_users,
+  agri_officer_profiles,
+  agri_diagnoses,
+  agri_consultations,
+  agri_prescriptions,
+  agri_market_prices,
+  agri_price_history,
+  agri_chat_sessions,
+  agri_seeds,
+  agri_seed_orders,
+  agri_iot
+TO anon, authenticated;
+
+
 
