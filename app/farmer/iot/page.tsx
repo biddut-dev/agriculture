@@ -194,6 +194,7 @@ export default function IotDashboardPage() {
   */
 
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h> // Make sure to install this library via Library Manager
 #include <DHT.h>         // Make sure to install DHT sensor library via Library Manager
@@ -203,16 +204,16 @@ const char* ssid = "YOUR_WIFI_SSID";
 const char* password = "YOUR_WIFI_PASSWORD";
 
 // Server API Endpoint (Vercel Production Endpoint)
-const char* serverUrl = "https://bd-krishibid.vercel.app/api/iot";
+const char* serverUrl = "https://bd-krishibid-zeta.vercel.app/api/iot";
 
-// Pin Configurations
-const int SOIL_SENSOR_PIN = 34; // Analog input
-const int RELAY_PUMP_PIN = 25;  // Digital output
-const int RELAY_AUX_PIN = 26;   // Digital output
-const int BLUE_LED_PIN = 2;     // Built-in blue LED on ESP32 DevKit V1
+// ESP32-S3 Safe Pin Configurations
+const int SOIL_SENSOR_PIN = 4;  // ADC1_CH3 analog input
+const int DHT_PIN = 5;          // Digital pin connected to DHT sensor
+const int RELAY_PUMP_PIN = 15;  // Digital output for Relay 1 (Water Pump)
+const int RELAY_AUX_PIN = 16;   // Digital output for Relay 2 (Aux Light/Fan)
+const int STATUS_LED_PIN = 2;   // Optional external status LED
 
 // DHT Sensor Configuration
-const int DHT_PIN = 4;          // Digital pin connected to the DHT sensor (GPIO 4)
 #define DHT_TYPE DHT22          // Set to DHT11 or DHT22 depending on your sensor
 DHT dht(DHT_PIN, DHT_TYPE);
 
@@ -225,36 +226,38 @@ const int WET_VALUE = 1200; // Raw analog value in water
 
 void setup() {
   Serial.begin(115200);
-  delay(1000);
-  
+  delay(2000); // Allow ESP32-S3 USB CDC Serial enumeration
+
+  analogReadResolution(12);
+  analogSetAttenuation(ADC_11db);
+
   dht.begin(); // Initialize DHT sensor
   
   pinMode(RELAY_PUMP_PIN, OUTPUT);
   pinMode(RELAY_AUX_PIN, OUTPUT);
-  pinMode(BLUE_LED_PIN, OUTPUT);
+  pinMode(STATUS_LED_PIN, OUTPUT);
   
   // Set relays to initial off state
   writeRelay(RELAY_PUMP_PIN, false);
   writeRelay(RELAY_AUX_PIN, false);
-  digitalWrite(BLUE_LED_PIN, LOW);
+  digitalWrite(STATUS_LED_PIN, LOW);
 
   // Connect to Wi-Fi
+  WiFi.mode(WIFI_STA);
   WiFi.begin(ssid, password);
   Serial.print("Connecting to WiFi");
   while (WiFi.status() != WL_CONNECTED) {
-    // Blink blue LED rapidly while connecting to Wi-Fi
-    digitalWrite(BLUE_LED_PIN, !digitalRead(BLUE_LED_PIN));
+    digitalWrite(STATUS_LED_PIN, !digitalRead(STATUS_LED_PIN));
     delay(200);
     Serial.print(".");
   }
   Serial.println("\\nConnected successfully!");
   
-  // Flash LED twice to confirm connection
   for (int i = 0; i < 4; i++) {
-    digitalWrite(BLUE_LED_PIN, !digitalRead(BLUE_LED_PIN));
+    digitalWrite(STATUS_LED_PIN, !digitalRead(STATUS_LED_PIN));
     delay(150);
   }
-  digitalWrite(BLUE_LED_PIN, LOW);
+  digitalWrite(STATUS_LED_PIN, LOW);
 }
 
 void loop() {
@@ -277,9 +280,12 @@ void loop() {
       Serial.printf("DHT Temp: %.1f C, Humidity: %.1f%%\\n", tempVal, humidVal);
     }
 
-    // Send payload to Next.js API
+    // Send payload to Next.js API over HTTPS
+    WiFiClientSecure client;
+    client.setInsecure();
     HTTPClient http;
-    http.begin(serverUrl);
+    http.setTimeout(10000);
+    http.begin(client, serverUrl);
     http.addHeader("Content-Type", "application/json");
 
     StaticJsonDocument<300> doc;
@@ -293,35 +299,27 @@ void loop() {
     String jsonString;
     serializeJson(doc, jsonString);
 
-    // Flicker built-in blue LED briefly to indicate data transmission activity
-    digitalWrite(BLUE_LED_PIN, !digitalRead(BLUE_LED_PIN));
-    delay(100);
-    digitalWrite(BLUE_LED_PIN, !digitalRead(BLUE_LED_PIN));
-
     int httpCode = http.POST(jsonString);
 
-    if (httpCode > 0) {
+    if (httpCode >= 200 && httpCode < 300) {
       String response = http.getString();
       Serial.println("Response: " + response);
 
       StaticJsonDocument<500> responseDoc;
       DeserializationError error = deserializeJson(responseDoc, response);
 
-      if (!error) {
+      if (!error && responseDoc.containsKey("pump") && responseDoc.containsKey("aux")) {
         // Parse relay instructions from the server
         bool pumpState = responseDoc["pump"];
         bool auxState = responseDoc["aux"];
         
         writeRelay(RELAY_PUMP_PIN, pumpState);
         writeRelay(RELAY_AUX_PIN, auxState);
+        digitalWrite(STATUS_LED_PIN, pumpState ? HIGH : LOW);
         
-        // Actuate built-in blue LED to mirror pump state
-        digitalWrite(BLUE_LED_PIN, pumpState ? HIGH : LOW);
-        
-        Serial.printf("Relay Pump: %s | Relay Aux: %s | built-in LED: %s\\n", 
+        Serial.printf("Relay Pump: %s | Relay Aux: %s\\n", 
                       pumpState ? "ON" : "OFF", 
-                      auxState ? "ON" : "OFF",
-                      pumpState ? "ON" : "OFF");
+                      auxState ? "ON" : "OFF");
       }
     } else {
       Serial.printf("HTTP POST Request failed: %s\\n", http.errorToString(httpCode).c_str());
@@ -331,7 +329,7 @@ void loop() {
     Serial.println("WiFi Disconnected. Reconnecting...");
     WiFi.disconnect();
     WiFi.reconnect();
-    digitalWrite(BLUE_LED_PIN, LOW); // Turn off LED if WiFi is down
+    digitalWrite(STATUS_LED_PIN, LOW);
   }
   
   delay(5000); // Poll server every 5 seconds
@@ -915,7 +913,7 @@ void writeRelay(int pin, bool state) {
                         </tr>
                         <tr>
                           <td className="py-1 text-gray-800">A0 (Analog Out)</td>
-                          <td className="py-1 text-emerald-700">GPIO 34 (ADC1_CH6)</td>
+                          <td className="py-1 text-emerald-700">GPIO 4 (ADC1_CH3)</td>
                         </tr>
                       </tbody>
                     </table>
@@ -942,7 +940,7 @@ void writeRelay(int pin, bool state) {
                         </tr>
                         <tr>
                           <td className="py-1 text-gray-800">DATA</td>
-                          <td className="py-1 text-emerald-700">GPIO 4</td>
+                          <td className="py-1 text-emerald-700">GPIO 5</td>
                         </tr>
                       </tbody>
                     </table>
@@ -961,7 +959,7 @@ void writeRelay(int pin, bool state) {
                       <tbody>
                         <tr>
                           <td className="py-1 text-gray-800">VCC</td>
-                          <td className="py-1 text-emerald-700">VIN (5V USB Power)</td>
+                          <td className="py-1 text-emerald-700">5V / VIN (5V USB Power)</td>
                         </tr>
                         <tr>
                           <td className="py-1 text-gray-800">GND</td>
@@ -969,11 +967,11 @@ void writeRelay(int pin, bool state) {
                         </tr>
                         <tr>
                           <td className="py-1 text-gray-800">IN1 (Pump Relay)</td>
-                          <td className="py-1 text-emerald-700">GPIO 25</td>
+                          <td className="py-1 text-emerald-700">GPIO 15</td>
                         </tr>
                         <tr>
                           <td className="py-1 text-gray-800">IN2 (Aux Relay)</td>
-                          <td className="py-1 text-emerald-700">GPIO 26</td>
+                          <td className="py-1 text-emerald-700">GPIO 16</td>
                         </tr>
                       </tbody>
                     </table>
